@@ -2,7 +2,7 @@
 
 唯讀 MCP server，讓 Claude 等 AI 助理查詢永豐金證券的庫存與豐存股買進紀錄。
 
-> 開發中（v0.1）：6 個查詢工具已完成，登入驗證、`/setup` 設定頁與 Deploy to Azure 一鍵部署尚未完成。
+> 開發中（v0.1）：查詢工具、登入驗證（密碼 + 手機驗證碼）與 `/setup` 設定頁已完成；Deploy to Azure 一鍵部署尚未完成，也還沒用真實永豐帳號測試。
 
 ## 文件
 
@@ -14,15 +14,24 @@
 
 ```bash
 uv sync
-cp .env.example .env               # 填入永豐金鑰與憑證路徑
-uv run shioaji-holdings-mcp        # 啟動 HTTP server：http://localhost:8000/mcp
-python -I tests/test_tools.py      # 用假資料測試工具邏輯
+cp .env.example .env               # 設定初始登入密碼
+uv run shioaji-holdings-mcp        # 啟動 server：http://localhost:8000/mcp
+```
+
+啟動後開啟 http://localhost:8000/setup ，用初始密碼登入，填入永豐金鑰、上傳憑證並綁定手機驗證碼。
+
+測試（不需要永豐帳號）：
+
+```bash
+uv run python -I tests/test_tools.py   # 工具邏輯
+uv run python -I tests/test_e2e.py     # 設定頁、OAuth 登入與工具呼叫的完整流程
 ```
 
 ## 安全
 
 - 程式裡沒有任何下單、改單、刪單的功能
 - 永豐 API Key 請只開「帳務」權限並設定 IP 白名單
-- `.env` 與憑證檔已列在 `.gitignore`，請勿提交
+- 登入需要密碼加手機驗證碼，連續失敗 5 次會鎖定 15 分鐘
+- `.env`、憑證檔與 `data/` 已列在 `.gitignore`，請勿提交
 
 本專案非永豐金證券官方產品。
