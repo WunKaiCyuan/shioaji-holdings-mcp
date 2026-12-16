@@ -8,6 +8,12 @@ license = { text = "MIT" }
 dependencies = [
     "shioaji>=1.8",
     "mcp>=2.3",
+    "uvicorn>=0.30",
+    "pyjwt>=2.8",
+    "cryptography>=42",
+    "segno>=1.6",
+    "azure-identity>=1.17",
+    "azure-keyvault-secrets>=4.8",
     "python-dotenv>=1.0",
 ]
 
