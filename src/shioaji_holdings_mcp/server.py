@@ -1,103 +1,62 @@
-"""唯讀的 Shioaji MCP server：查詢永豐金證券帳上的庫存、逐筆買進紀錄（含豐存股）、已實現損益與交割資訊。
+"""Read-only MCP server for SinoPac (永豐) Shioaji account data.
 
-設計原則
-- 只呼叫查詢類 API，程式裡沒有任何下單、改單、刪單的程式碼。
-- 不回傳身分證字號，帳號只顯示後 3 碼。
-- 以 Streamable HTTP 提供服務（v0.1 不提供 stdio）。
+- Only query APIs are called; there is no code that places, changes or cancels orders.
+- National ID is never returned; account numbers show only the last 3 digits.
+- Served over Streamable HTTP, protected by single-user OAuth (password + TOTP).
 """
 
 from __future__ import annotations
 
-import contextlib
 import enum
-import os
-import sys
-import threading
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
-
 import shioaji as sj
-from mcp.types import ToolAnnotations  # noqa: E402
+import uvicorn
+from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
+from starlette.responses import JSONResponse
 
-from mcp.server.mcpserver import MCPServer as _Server  # noqa: E402
-
-try:  # 選用：在工作目錄放 .env
-    from dotenv import load_dotenv  # noqa: E402
+try:  # optional .env for local development
+    from dotenv import load_dotenv
 
     load_dotenv()
 except ImportError:
     pass
 
+from . import security, web  # noqa: E402  (after .env is loaded)
+from .broker import broker  # noqa: E402
+from .config import config  # noqa: E402
+from .oauth import SCOPE, provider  # noqa: E402
+from .secret_store import SJ_CA_PASSWORD, SJ_CA_PFX, secrets  # noqa: E402
 
-mcp = _Server(
+mcp = MCPServer(
     "shioaji-holdings",
     instructions="唯讀查詢永豐金證券帳務：庫存、豐存股逐筆買進紀錄、已實現損益、交割款。沒有下單功能。",
+    auth_server_provider=provider,
+    auth=AuthSettings(
+        issuer_url=config.public_url,
+        resource_server_url=config.resource_url,
+        validate_token_resource=True,
+        required_scopes=[SCOPE],
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True, valid_scopes=[SCOPE], default_scopes=[SCOPE]
+        ),
+        revocation_options=RevocationOptions(enabled=True),
+    ),
 )
+web.register(mcp)
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 
-_api: Any = None
-_lock = threading.Lock()
-_ca_activated = False
 
-
-# ---------------------------------------------------------------- 連線 ----
-
-
-def _env(name: str, required: bool = True) -> str | None:
-    value = os.environ.get(name, "").strip()
-    if required and not value:
-        raise RuntimeError(f"缺少環境變數 {name}，請參考 README 設定。")
-    return value or None
-
-
-def _get_api() -> Any:
-    """延遲登入：第一次呼叫工具時才登入，之後重複使用同一個連線。"""
-    global _api, _ca_activated
-    if _api is not None:
-        return _api
-
-    simulation = os.environ.get("SJ_SIMULATION", "false").lower() in ("1", "true", "yes")
-    api = sj.Shioaji(simulation=simulation)
-    # subscribe_trade=False：唯讀用途，不需要接收委託回報
-    api.login(
-        api_key=_env("SJ_API_KEY"),
-        secret_key=_env("SJ_SEC_KEY"),
-        subscribe_trade=False,
-    )
-
-    # 帳務查詢需要啟用憑證；模擬模式不用
-    ca_path = _env("SJ_CA_PATH", required=not simulation)
-    if ca_path:
-        ok = api.activate_ca(
-            ca_path=ca_path,
-            ca_passwd=_env("SJ_CA_PASSWORD"),
-            person_id=_env("SJ_PERSON_ID", required=False),
-        )
-        if ok is False:
-            raise RuntimeError("憑證啟用失敗，請檢查 SJ_CA_PATH 路徑與 SJ_CA_PASSWORD。")
-        _ca_activated = True
-
-    if api.stock_account is None:
-        raise RuntimeError("登入成功，但找不到證券帳戶。請確認 API Key 對應的帳戶已簽署證券 API。")
-
-    _api = api
-    return _api
-
-
-def _call(fn_name: str, **kwargs: Any) -> Any:
-    with _lock, contextlib.redirect_stdout(sys.stderr):
-        api = _get_api()
-        return getattr(api, fn_name)(**kwargs)
-
-
-# ------------------------------------------------------------ 序列化 ----
+# ---------------------------------------------------------- serialization --
 
 
 def _plain(value: Any) -> Any:
-    """把 Shioaji 物件轉成可 JSON 化的 dict / list / 基本型別。"""
+    """Turn Shioaji objects into JSON-friendly dicts, lists and primitives."""
     if isinstance(value, enum.Enum):
-        # Shioaji 的 enum（Action.Buy）看起來像 str，但 json 無法直接序列化
+        # Shioaji enums (Action.Buy) look like str but json cannot serialize them
         return _plain(value.value)
     if value is None or type(value) in (str, int, float, bool):
         return value
@@ -126,8 +85,8 @@ def _mask_account(account: Any) -> str | None:
     if account is None:
         return None
     acc_id = str(getattr(account, "account_id", "") or "")
-    broker = str(getattr(account, "broker_id", "") or "")
-    return f"{broker}-****{acc_id[-3:]}" if acc_id else None
+    broker_id = str(getattr(account, "broker_id", "") or "")
+    return f"{broker_id}-****{acc_id[-3:]}" if acc_id else None
 
 
 def _parse_date(text: str | None) -> date | None:
@@ -146,22 +105,28 @@ def _unit(unit: str) -> Any:
     return sj.Unit.Share if unit == "share" else sj.Unit.Common
 
 
-# ------------------------------------------------------------- 工具 ----
+# ------------------------------------------------------------------ tools --
 
 
 @mcp.tool(annotations=_READ_ONLY)
 def get_status() -> dict:
-    """檢查連線狀態：是否登入成功、憑證是否啟用、使用哪個證券帳戶（帳號遮罩）。"""
-    _get_api_locked()
-    api = _api
-    return {
+    """檢查連線狀態：是否登入成功、憑證是否啟用與到期日、使用哪個證券帳戶（帳號遮罩）。"""
+    account = broker.stock_account()
+    result: dict[str, Any] = {
         "logged_in": True,
-        "simulation": os.environ.get("SJ_SIMULATION", "false").lower() in ("1", "true", "yes"),
-        "ca_activated": _ca_activated,
-        "stock_account": _mask_account(api.stock_account),
+        "simulation": config.simulation,
+        "ca_activated": broker.ca_activated,
+        "stock_account": _mask_account(account),
         "shioaji_version": getattr(sj, "__version__", "unknown"),
         "note": "這個 server 只有查詢功能，沒有任何下單工具。",
     }
+    expiry = security.certificate_expiry(secrets.get(SJ_CA_PFX), secrets.get(SJ_CA_PASSWORD))
+    if expiry:
+        result["ca_expires_at"] = expiry.date().isoformat()
+        days_left = (expiry - datetime.now(timezone.utc)).days
+        if days_left <= 30:
+            result["warning"] = f"永豐憑證將在 {days_left} 天後到期，請到 /setup 上傳新憑證。"
+    return result
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -171,9 +136,7 @@ def list_holdings(unit: Literal["share", "common"] = "share") -> dict:
     unit: "share" 以股為單位（豐存股、零股請用這個），"common" 以張為單位（整股）。
     回傳每檔股票的數量、成本均價、現價與未實現損益。
     """
-    _get_api_locked()
-    positions = _call("list_positions", account=_api.stock_account, unit=_unit(unit))
-    rows = _plain(positions or [])
+    rows = _plain(broker.call("list_positions", account=None, unit=_unit(unit)) or [])
     return {"unit": unit, "count": len(rows), "positions": rows}
 
 
@@ -192,21 +155,15 @@ def list_purchase_records(
 
     注意：這是庫存明細，已經賣掉的部位不會出現；已實現的賣出紀錄請用 list_realized_profit_loss。
     """
-    _get_api_locked()
-    account = _api.stock_account
     start, end = _parse_date(start_date), _parse_date(end_date)
-
-    positions = _call("list_positions", account=account, unit=_unit(unit)) or []
+    positions = broker.call("list_positions", account=None, unit=_unit(unit)) or []
     records: list[dict] = []
     for pos in positions:
         pos_code = str(getattr(pos, "code", ""))
         if code and pos_code != code.strip():
             continue
-        details = _call(
-            "list_position_detail",
-            account=account,
-            detail_id=getattr(pos, "id", 0),
-            unit=_unit(unit),
+        details = broker.call(
+            "list_position_detail", account=None, detail_id=getattr(pos, "id", 0), unit=_unit(unit)
         ) or []
         for d in details:
             row = _plain(d)
@@ -219,7 +176,6 @@ def list_purchase_records(
             records.append(row)
 
     records.sort(key=lambda r: str(r.get("date", "")))
-
     total_qty = sum(float(r.get("quantity") or 0) for r in records)
     total_cost = sum(float(r.get("quantity") or 0) * float(r.get("price") or 0) for r in records)
     total_fee = sum(float(r.get("fee") or 0) for r in records)
@@ -237,16 +193,8 @@ def list_purchase_records(
 @mcp.tool(annotations=_READ_ONLY)
 def list_realized_profit_loss(begin_date: str, end_date: str, unit: Literal["share", "common"] = "share") -> dict:
     """查詢已實現損益（賣出紀錄）。日期格式 YYYY-MM-DD。"""
-    _get_api_locked()
     rows = _plain(
-        _call(
-            "list_profit_loss",
-            account=_api.stock_account,
-            begin_date=begin_date,
-            end_date=end_date,
-            unit=_unit(unit),
-        )
-        or []
+        broker.call("list_profit_loss", account=None, begin_date=begin_date, end_date=end_date, unit=_unit(unit)) or []
     )
     total = sum(float(r.get("pnl") or 0) for r in rows)
     return {"count": len(rows), "total_pnl": round(total, 2), "records": rows}
@@ -255,31 +203,42 @@ def list_realized_profit_loss(begin_date: str, end_date: str, unit: Literal["sha
 @mcp.tool(annotations=_READ_ONLY)
 def list_settlements() -> dict:
     """查詢近期交割款（T、T+1、T+2），可用來確認豐存股扣款前交割戶要準備多少錢。"""
-    _get_api_locked()
-    rows = _plain(_call("list_settlements", account=_api.stock_account) or [])
-    return {"settlements": rows}
+    return {"settlements": _plain(broker.call("list_settlements", account=None) or [])}
 
 
 @mcp.tool(annotations=_READ_ONLY)
 def get_bank_balance() -> dict:
     """查詢交割銀行帳戶餘額（僅支援永豐銀行、分戶帳、LINE Bank）。"""
-    _get_api_locked()
-    return _plain(_call("account_balance", account=_api.stock_account))
+    return _plain(broker.call("account_balance", account=None))
 
 
-def _get_api_locked() -> None:
-    with _lock, contextlib.redirect_stdout(sys.stderr):
-        _get_api()
+# -------------------------------------------------------------------- app --
+
+# Paths only Claude (Anthropic's servers) should call. /login and /setup are opened in
+# the owner's browser, so they are protected by password + TOTP instead.
+_RESTRICTED = ("/mcp", "/token", "/register", "/revoke")
+
+
+class SourceIPLimit:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith(_RESTRICTED):
+            if not security.ip_allowed(security.client_ip(scope)):
+                await JSONResponse({"error": "forbidden"}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def create_app():
+    # stateless: each request stands alone, so sleeping or restarting loses nothing
+    app = mcp.streamable_http_app(stateless_http=True, host=config.host)
+    return SourceIPLimit(app)
 
 
 def main() -> None:
-    # stateless：每個請求獨立處理，App 休眠或重啟後不需要恢復 session
-    mcp.run(
-        transport="streamable-http",
-        host=os.environ.get("HOST", "0.0.0.0"),
-        port=int(os.environ.get("PORT", "8000")),
-        stateless_http=True,
-    )
+    uvicorn.run(create_app(), host=config.host, port=config.port, proxy_headers=False, log_level="info")
 
 
 if __name__ == "__main__":
