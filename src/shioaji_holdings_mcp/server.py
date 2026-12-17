@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import enum
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Literal
+from typing import Any
 
 import shioaji as sj
 import uvicorn
@@ -101,8 +101,8 @@ def _parse_date(text: str | None) -> date | None:
     return None
 
 
-def _unit(unit: str) -> Any:
-    return sj.Unit.Share if unit == "share" else sj.Unit.Common
+# Quantities are always in shares (零股), which is how recurring 豐存股 buys are held.
+UNIT = sj.Unit.Share
 
 
 # ------------------------------------------------------------------ tools --
@@ -130,14 +130,13 @@ def get_status() -> dict:
 
 
 @mcp.tool(annotations=_READ_ONLY)
-def list_holdings(unit: Literal["share", "common"] = "share") -> dict:
-    """列出目前證券庫存（未實現損益）。
+def list_holdings() -> dict:
+    """列出目前證券庫存（未實現損益），數量以股為單位。
 
-    unit: "share" 以股為單位（豐存股、零股請用這個），"common" 以張為單位（整股）。
     回傳每檔股票的數量、成本均價、現價與未實現損益。
     """
-    rows = _plain(broker.call("list_positions", account=None, unit=_unit(unit)) or [])
-    return {"unit": unit, "count": len(rows), "positions": rows}
+    rows = _plain(broker.call("list_positions", account=None, unit=UNIT) or [])
+    return {"quantity_unit": "股", "count": len(rows), "positions": rows}
 
 
 @mcp.tool(annotations=_READ_ONLY)
@@ -145,25 +144,24 @@ def list_purchase_records(
     code: str | None = None,
     start_date: str | None = None,
     end_date: str | None = None,
-    unit: Literal["share", "common"] = "share",
 ) -> dict:
     """查詢「目前還持有」的股票的逐筆買進紀錄（豐存股每次扣款成交都是一筆）。
 
     code: 股票代號，例如 "2330"；不填則列出全部。
     start_date / end_date: 篩選日期，格式 YYYY-MM-DD，可省略。
-    unit: "share"（股，豐存股用這個）或 "common"（張）。
+    數量以股為單位。
 
     注意：這是庫存明細，已經賣掉的部位不會出現；已實現的賣出紀錄請用 list_realized_profit_loss。
     """
     start, end = _parse_date(start_date), _parse_date(end_date)
-    positions = broker.call("list_positions", account=None, unit=_unit(unit)) or []
+    positions = broker.call("list_positions", account=None, unit=UNIT) or []
     records: list[dict] = []
     for pos in positions:
         pos_code = str(getattr(pos, "code", ""))
         if code and pos_code != code.strip():
             continue
         details = broker.call(
-            "list_position_detail", account=None, detail_id=getattr(pos, "id", 0), unit=_unit(unit)
+            "list_position_detail", account=None, detail_id=getattr(pos, "id", 0), unit=UNIT
         ) or []
         for d in details:
             row = _plain(d)
@@ -185,16 +183,16 @@ def list_purchase_records(
         "total_cost_excl_fee": round(total_cost, 2),
         "total_fee": round(total_fee, 2),
         "avg_price_excl_fee": round(total_cost / total_qty, 4) if total_qty else None,
-        "quantity_unit": "股" if unit == "share" else "張",
+        "quantity_unit": "股",
     }
     return {"filters": {"code": code, "start_date": start_date, "end_date": end_date}, "summary": summary, "records": records}
 
 
 @mcp.tool(annotations=_READ_ONLY)
-def list_realized_profit_loss(begin_date: str, end_date: str, unit: Literal["share", "common"] = "share") -> dict:
-    """查詢已實現損益（賣出紀錄）。日期格式 YYYY-MM-DD。"""
+def list_realized_profit_loss(begin_date: str, end_date: str) -> dict:
+    """查詢已實現損益（賣出紀錄），數量以股為單位。日期格式 YYYY-MM-DD。"""
     rows = _plain(
-        broker.call("list_profit_loss", account=None, begin_date=begin_date, end_date=end_date, unit=_unit(unit)) or []
+        broker.call("list_profit_loss", account=None, begin_date=begin_date, end_date=end_date, unit=UNIT) or []
     )
     total = sum(float(r.get("pnl") or 0) for r in rows)
     return {"count": len(rows), "total_pnl": round(total, 2), "records": rows}
