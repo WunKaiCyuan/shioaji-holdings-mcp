@@ -156,8 +156,7 @@
       "apiVersion": "2023-12-01",
       "name": "[concat(parameters('appName'), '/web')]",
       "dependsOn": [
-        "[resourceId('Microsoft.Web/sites/config', parameters('appName'), 'appsettings')]",
-        "[extensionResourceId(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.KeyVault/vaults', variables('vaultName')), resourceId('Microsoft.Web/sites', parameters('appName')), variables('secretsOfficerRole')))]"
+        "[resourceId('Microsoft.Web/sites/config', parameters('appName'), 'appsettings')]"
       ],
       "properties": {
         "repoUrl": "[parameters('repoUrl')]",
