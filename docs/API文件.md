@@ -34,7 +34,7 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 | 項目 | 規格 |
 | --- | --- |
 | 工具類型 | 全部唯讀，標記 `readOnlyHint: true`；沒有任何下單、改單、刪單工具 |
-| `unit` 參數 | `share` 以股為單位（豐存股、零股，預設）；`common` 以張為單位（整股） |
+| 數量單位 | 一律以股（零股）為單位 |
 | 日期格式 | 輸入 `YYYY-MM-DD`；回傳的日期格式依永豐原始資料，`YYYY-MM-DD`、`YYYY/MM/DD`、`YYYYMMDD` 都會被正確篩選 |
 | 回傳格式 | JSON 物件；永豐的列舉值轉成字串，例如 `direction: "Buy"` |
 | 帳號 | 只顯示券商代號與帳號後 3 碼，例如 `9A95-****543`；不回傳身分證字號 |
@@ -71,18 +71,14 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 
 ## list\_holdings
 
-列出目前證券庫存與未實現損益。對應 Shioaji `list_positions`。
-
-| 參數 | 型別 | 必填 | 預設 | 說明 |
-| --- | --- | --- | --- | --- |
-| `unit` | `share` ｜ `common` | 否 | `share` | 數量單位 |
+列出目前證券庫存與未實現損益。對應 Shioaji `list_positions`，沒有參數。
 
 | 回傳欄位 | 型別 | 說明 |
 | --- | --- | --- |
-| `unit` | string | 查詢使用的單位 |
+| `quantity_unit` | string | 固定為 `股` |
 | `count` | number | 庫存檔數 |
 | `positions[].code` | string | 股票代號 |
-| `positions[].quantity` | number | 數量（股或張） |
+| `positions[].quantity` | number | 數量（股） |
 | `positions[].price` | number | 成本均價 |
 | `positions[].last_price` | number | 現價 |
 | `positions[].pnl` | number | 未實現損益 |
@@ -92,7 +88,7 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 
 ```json
 {
-  "unit": "share",
+  "quantity_unit": "股",
   "count": 1,
   "positions": [
     {"id": 0, "code": "2330", "quantity": 30, "price": 1050.0, "last_price": 1100.0, "direction": "Buy", "pnl": 1500}
@@ -111,7 +107,6 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 | `code` | string | 否 | 全部 | 股票代號，例如 `2330` |
 | `start_date` | `YYYY-MM-DD` | 否 | 不限 | 起始日期（含） |
 | `end_date` | `YYYY-MM-DD` | 否 | 不限 | 結束日期（含） |
-| `unit` | `share` ｜ `common` | 否 | `share` | 數量單位 |
 
 | 回傳欄位 | 型別 | 說明 |
 | --- | --- | --- |
@@ -121,7 +116,7 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 | `summary.total_cost_excl_fee` | number | 各筆數量 × 價格的加總，不含手續費 |
 | `summary.total_fee` | number | 手續費合計 |
 | `summary.avg_price_excl_fee` | number | 總成本 ÷ 總數量，不含手續費；無紀錄時為 `null` |
-| `summary.quantity_unit` | string | `股` 或 `張` |
+| `summary.quantity_unit` | string | 固定為 `股` |
 | `records[].date` | string | 成交日期 |
 | `records[].code` | string | 股票代號 |
 | `records[].quantity` | number | 數量 |
@@ -164,7 +159,6 @@ shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude�
 | --- | --- | --- | --- | --- |
 | `begin_date` | `YYYY-MM-DD` | 是 | — | 起始日期 |
 | `end_date` | `YYYY-MM-DD` | 是 | — | 結束日期 |
-| `unit` | `share` ｜ `common` | 否 | `share` | 數量單位 |
 
 | 回傳欄位 | 型別 | 說明 |
 | --- | --- | --- |

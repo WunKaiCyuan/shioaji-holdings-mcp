@@ -2,7 +2,13 @@
 
 唯讀 MCP server，讓 Claude 等 AI 助理查詢永豐金證券的庫存與豐存股買進紀錄。
 
-> 開發中（v0.1）：查詢工具、登入驗證（密碼 + 手機驗證碼）與 `/setup` 設定頁已完成；Deploy to Azure 一鍵部署尚未完成，也還沒用真實永豐帳號測試。
+> 開發中（v0.1）：查詢工具、登入驗證（密碼 + 手機驗證碼）與 `/setup` 設定頁已完成；Deploy to Azure 一鍵部署已加入，但還沒在 Azure 上實際部署過，也還沒用真實永豐帳號測試。
+
+## 一鍵部署
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2FWunKaiCyuan%2Fshioaji-holdings-mcp%2Fmain%2Fazuredeploy.json)
+
+點按鈕後填 App 名稱和登入密碼即可，詳細步驟請見[部署文件](docs/部署文件.md)。
 
 ## 文件
 
