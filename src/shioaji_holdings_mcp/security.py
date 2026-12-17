@@ -17,7 +17,7 @@ from starlette.requests import Request
 
 from . import state
 from .config import config
-from .secret_store import PASSWORD_HASH, SIGNING_KEY, TOTP_SECRET, secrets
+from .secret_store import INITIAL_PASSWORD, PASSWORD_HASH, SIGNING_KEY, TOTP_SECRET, secrets
 
 # ---------------------------------------------------------------- password --
 
@@ -34,7 +34,9 @@ def verify_password(password: str) -> bool:
     """Check against the stored hash; before one exists, against MCP_INITIAL_PASSWORD."""
     stored = secrets.get(PASSWORD_HASH)
     if not stored:
-        return bool(config.initial_password) and hmac.compare_digest(password, config.initial_password)
+        # The deployment template stores it in Key Vault; local development uses the env var.
+        initial = config.initial_password or secrets.get(INITIAL_PASSWORD) or ""
+        return bool(initial) and hmac.compare_digest(password.encode(), initial.encode())
     try:
         _, salt_b64, digest_b64 = stored.split("$")
         digest = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt_b64), **_SCRYPT, dklen=32)

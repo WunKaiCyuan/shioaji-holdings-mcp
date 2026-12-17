@@ -22,6 +22,7 @@ SJ_CA_PFX = "sj-ca-pfx"  # base64 of the .pfx file
 SJ_CA_PASSWORD = "sj-ca-password"
 SJ_PERSON_ID = "sj-person-id"
 PASSWORD_HASH = "mcp-password-hash"
+INITIAL_PASSWORD = "mcp-initial-password"  # written by the deployment template
 TOTP_SECRET = "mcp-totp-secret"
 SIGNING_KEY = "mcp-signing-key"
 
