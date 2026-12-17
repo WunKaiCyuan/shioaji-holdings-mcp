@@ -1,7 +1,5 @@
 # shioaji-holdings-mcp API 文件
 
-Dec 16, 2026 · @温凱全
-
 shioaji-holdings-mcp 是一支 MCP server，主要給 AI 助理（例如 Claude）呼叫，不是給人直接操作的 API。v0.1 提供 6 個唯讀工具，透過 Streamable HTTP 並以 OAuth 驗證。功能介紹請見[軟體介紹](軟體介紹.md)，部署請見[部署文件](部署文件.md)。
 
 ## 端點與驗證
